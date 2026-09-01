@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ig-video-lab"
+version = "0.1.0"
+description = "Pull every metric, transcript, and hook-frame text for your Instagram videos via the official API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Morgan Hoong" }]
+keywords = ["instagram", "reels", "analytics", "transcription", "whisper", "ocr"]
+dependencies = [
+    "requests>=2.31",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "python-multipart>=0.0.9",
+    "yt-dlp>=2024.8.6",
+    "faster-whisper>=1.0.3",
+    "rapidocr-onnxruntime>=1.2.0",  # pip picks 1.2.x on Python 3.13, newer on 3.10-3.12
+]
+
+[project.scripts]
+igvid = "ig_analytics.cli:main"
+igvid-transcribe-api = "transcribe_api.__main__:main"
+
+[project.urls]
+# Replace OWNER with your GitHub username once the repo exists.
+Homepage = "https://github.com/OWNER/ig-video-lab"
+
+[tool.setuptools]
+packages = ["ig_analytics", "transcribe_api"]

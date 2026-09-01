@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e .
+      - name: import + CLI smoke test
+        run: |
+          python -c "import ig_analytics.cli, ig_analytics.hook, transcribe_api.app"
+          igvid --help
+          igvid pull --help
+      - name: byte-compile
+        run: python -m compileall -q ig_analytics transcribe_api

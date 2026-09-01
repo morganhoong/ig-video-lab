@@ -1,0 +1,7 @@
+requests>=2.31
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+yt-dlp>=2024.8.6
+faster-whisper>=1.0.3
+rapidocr-onnxruntime>=1.2.0

@@ -1,0 +1,26 @@
+# secrets & local config
+.env
+.env.*
+!.env.example
+
+# generated data (videos, transcripts, frames, metrics, job db)
+data/
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# editor / os
+.DS_Store
+.idea/
+.vscode/
+
+# local token store also lives at ~/.ig-video-lab/ (outside the repo)
