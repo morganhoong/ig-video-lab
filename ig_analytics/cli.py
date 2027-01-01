@@ -25,6 +25,34 @@ def _token() -> str:
     return tok
 
 
+def _connect(token: str = ""):
+    """(client, account) for the given or stored token, whichever login it came from."""
+    from .graph import GraphError, connect
+
+    try:
+        return connect(token or _token(), config.IG_GRAPH_VERSION,
+                       config.IG_UNIFIED_GRAPH_VERSION, config.IG_USERNAME)
+    except GraphError as e:
+        sys.exit(str(e))
+
+
+def _warn_if_no_insights(gc) -> None:
+    """Unified Login leaves the insights permission off by default, and without it
+    every video comes back with no stats and no error."""
+    if not gc.unified:
+        return
+    perms = gc.get("me/permissions").get("data", [])
+    if not any(p.get("permission") == "instagram_manage_insights" and p.get("status") == "granted"
+               for p in perms):
+        print("  ! This token can't read stats (reach, views, saves, watch time). Add the\n"
+              "    instagram_manage_insights permission to your configuration, then generate a new token.")
+
+
+def _link_code(permalink: str | None) -> str:
+    """The ABC123 in instagram.com/reel/ABC123/ - the same whichever login is used."""
+    return (permalink or "").rstrip("/").rsplit("/", 1)[-1]
+
+
 def _download(url: str, dest: Path, attempts: int = 3) -> None:
     """Download to dest, verifying the whole body arrived. Instagram's CDN
     sometimes returns a 200 with a truncated stream; retry those."""
@@ -55,10 +83,12 @@ def _video_ok(path: Path, min_bytes: int = 100_000) -> bool:
 
 
 def cmd_auth(args: argparse.Namespace) -> None:
-    from .graph import GraphClient
-
     if args.token:
-        saved = auth.save_token_from_paste(args.token, config.IG_APP_SECRET or None)
+        gc, _ = _connect(args.token)           # check it before replacing the stored one
+        if gc.unified:
+            saved = auth.save_token({"access_token": args.token, "kind": "unified"})
+        else:
+            saved = auth.save_token_from_paste(args.token, config.IG_APP_SECRET or None)
         exp = saved.get("expires_in")
         print("Token stored." + (f" Expires in ~{exp // 86400} days." if exp else ""))
     elif args.oauth:
@@ -69,14 +99,13 @@ def cmd_auth(args: argparse.Namespace) -> None:
     else:
         auth.maybe_refresh(config.IG_APP_SECRET or None)
 
-    me = GraphClient(_token(), config.IG_GRAPH_VERSION).get(
-        "me", fields="user_id,username,account_type,media_count"
-    )
+    gc, me = _connect()
     print(
         f"Authenticated as @{me.get('username')} "
-        f"({me.get('account_type')}) — media_count~{me.get('media_count')} "
+        f"({'Unified Login' if gc.unified else me.get('account_type')}) — media_count~{me.get('media_count')} "
         f"(Meta's counter, often low; `pull` paginates the real list)"
     )
+    _warn_if_no_insights(gc)
 
 
 _BASE_MEDIA_FIELDS = [
@@ -92,19 +121,19 @@ def _media_field_string(gc) -> str:
 
     full = _BASE_MEDIA_FIELDS + _EXTRA_MEDIA_FIELDS
     try:
-        gc.get("me/media", fields=",".join(full), limit=1)
+        gc.get(f"{gc.user}/media", fields=",".join(full), limit=1)
         return ",".join(full)
     except GraphError:
         return ",".join(_BASE_MEDIA_FIELDS)
 
 
 def cmd_pull(args: argparse.Namespace) -> None:
-    from .graph import GraphClient
     from .insights import fetch_insights
     from . import hook as hook_mod
     from .transcribe_client import TranscribeClient
 
-    gc = GraphClient(_token(), config.IG_GRAPH_VERSION)
+    gc, _ = _connect()
+    _warn_if_no_insights(gc)
 
     vids_dir = config.DATA_DIR / "videos"
     thumbs_dir = config.DATA_DIR / "thumbs"
@@ -145,9 +174,10 @@ def cmd_pull(args: argparse.Namespace) -> None:
     # *processed* this run without dropping everything else from the report.
     merged: dict[str, dict] = {k: dict(v) for k, v in prior.items()}
     pending: list[tuple[dict, str]] = []
+    known_ids = {_link_code(r.get("permalink")): k for k, r in prior.items() if r.get("permalink")}
     count = 0
 
-    for m in gc.paginate("me/media", fields=fields, limit=100):
+    for m in gc.paginate(f"{gc.user}/media", fields=fields, limit=100):
         mt = (m.get("media_type") or "").upper()
         mpt = (m.get("media_product_type") or "").upper()
         if not (mt == "VIDEO" or mpt in ("REELS", "CLIPS")):
@@ -157,6 +187,8 @@ def cmd_pull(args: argparse.Namespace) -> None:
 
         count += 1
         ins = fetch_insights(gc, m)
+        # Keep the ID a video was first saved under, in case the other login numbers it differently.
+        m["id"] = known_ids.get(_link_code(m.get("permalink")), m["id"])
         row = {
             "id": m["id"],
             "timestamp": m.get("timestamp"),
@@ -176,6 +208,9 @@ def cmd_pull(args: argparse.Namespace) -> None:
         }
         for k, v in ins.items():
             row[_rename.get(k, k)] = v
+        if not ins:                            # no stats came back: keep the last ones we had
+            for k, v in prior.get(m["id"], {}).items():
+                row.setdefault(k, v)
         row.setdefault("likes", m.get("like_count"))
         row.setdefault("comments", m.get("comments_count"))
         row.update({"video_path": "", "transcript_path": "", "transcript_chars": 0,
@@ -311,7 +346,7 @@ def main() -> None:
 
     a = sub.add_parser("auth", help="store / inspect an Instagram access token")
     a.add_argument("--token", help="paste a token from the App Dashboard")
-    a.add_argument("--oauth", action="store_true", help="run the browser OAuth flow")
+    a.add_argument("--oauth", action="store_true", help="run the browser OAuth flow (Instagram Login apps only)")
     a.set_defaults(func=cmd_auth)
 
     pl = sub.add_parser("pull", help="fetch every video's metrics (+ transcripts)")

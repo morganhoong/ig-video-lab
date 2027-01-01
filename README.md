@@ -218,6 +218,24 @@ Permissions used: `instagram_business_basic`, `instagram_business_manage_insight
 the app stays in **Development** mode these work for you with **no App Review** — you never
 flip it to Live.
 
+### Unified Login (new apps, or if you'd rather switch)
+
+Meta now recommends **Unified Login**, and newly created apps can't set up Instagram login
+(steps c–f). Existing Instagram-login apps keep working. `igvid` accepts a token from either
+one and works out which it is.
+
+1. The app must be owned by a **business portfolio**, or the tab in step 2 won't appear.
+2. **Use cases → Manage messaging & content on Instagram → Customize → API setup with
+   Unified login**.
+3. **Configure your app → Create new configuration → Edit permissions**: add
+   **`instagram_manage_insights`**. It is not on by default, and without it you get videos but
+   no metrics. You can remove the ads, comments and publishing permissions; `igvid` only reads.
+4. **Generate access tokens → Add account** (accept the tester invite on Instagram) →
+   **Generate token**, then `igvid auth --token …` as below.
+
+`--oauth` and auto-refresh are for Instagram login only. Whether a Unified Login token expires
+is set in the configuration; when it does, generate a new one.
+
 ### Get a token
 
 **Paste (fastest):** *section 1* has a button to generate a token for your connected

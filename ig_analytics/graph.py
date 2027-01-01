@@ -1,5 +1,17 @@
-"""Thin client for the Instagram Graph API (graph.instagram.com)."""
+"""Thin client for the Instagram Graph API.
+
+Meta has two kinds of token that matter here, and they are not interchangeable:
+
+  * Instagram Login  ->  graph.instagram.com, and /me is the Instagram account
+  * Unified Login    ->  graph.facebook.com, and /me is a system user, so every
+                         call has to name the Instagram account by its ID
+
+connect() works out which kind it was given.
+"""
 import requests
+
+INSTAGRAM_HOST = "https://graph.instagram.com"
+UNIFIED_HOST = "https://graph.facebook.com"
 
 
 class GraphError(RuntimeError):
@@ -7,8 +19,11 @@ class GraphError(RuntimeError):
 
 
 class GraphClient:
-    def __init__(self, token: str, version: str = "v21.0", base: str = "https://graph.instagram.com"):
+    def __init__(self, token: str, version: str = "v21.0", base: str = INSTAGRAM_HOST,
+                 user: str = "me"):
         self.token = token
+        self.user = user                       # path prefix for the Instagram account
+        self.unified = base == UNIFIED_HOST
         self.base = f"{base}/{version}" if version else base
         self._s = requests.Session()
 
@@ -40,3 +55,34 @@ class GraphClient:
             if not nxt:
                 return
             data = self._get_raw(nxt)
+
+
+def connect(token: str, version: str, unified_version: str, username: str = "") -> tuple[GraphClient, dict]:
+    """Return (client, account) for either kind of token. Raises GraphError if
+    neither login accepts it."""
+    gc = GraphClient(token, version)
+    try:
+        return gc, gc.get("me", fields="user_id,username,account_type,media_count")
+    except GraphError as e:
+        ig_err = e
+
+    gc = GraphClient(token, unified_version, base=UNIFIED_HOST)
+    try:
+        accounts = gc.get("me/assigned_instagram_accounts", fields="id,username").get("data", [])
+    except GraphError as e:
+        raise GraphError(
+            "Meta rejected this token.\n"
+            f"  as an Instagram Login token: {ig_err}\n"
+            f"  as a Unified Login token:    {e}"
+        ) from None
+
+    if len(accounts) > 1 and username:
+        accounts = [a for a in accounts if a.get("username") == username.lstrip("@")]
+    if not accounts:
+        raise GraphError("This Unified Login token doesn't cover the Instagram account. "
+                         "Generate it again and select the account during login.")
+    if len(accounts) > 1:
+        names = ", ".join(f"@{a.get('username')}" for a in accounts)
+        raise GraphError(f"This token covers several accounts ({names}). Set IG_USERNAME in .env to pick one.")
+    gc.user = accounts[0]["id"]
+    return gc, gc.get(gc.user, fields="username,media_count")

@@ -34,6 +34,9 @@ IG_APP_SECRET = os.environ.get("IG_APP_SECRET", "")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "")
 IG_REDIRECT_URI = os.environ.get("IG_REDIRECT_URI", "https://localhost:8443/callback")
 IG_GRAPH_VERSION = os.environ.get("IG_GRAPH_VERSION", "v21.0")
+# Unified Login tokens use graph.facebook.com, which is versioned separately.
+IG_UNIFIED_GRAPH_VERSION = os.environ.get("IG_UNIFIED_GRAPH_VERSION") or "v27.0"
+IG_USERNAME = os.environ.get("IG_USERNAME", "")   # only needed if a token covers several accounts
 
 _host = os.environ.get("TRANSCRIBE_API_HOST", "127.0.0.1")
 _port = os.environ.get("TRANSCRIBE_API_PORT", "8756")
