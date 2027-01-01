@@ -15,7 +15,7 @@ _META = [
 ]
 _TAIL = [
     "hook_status", "hook_frame_path",
-    "transcript_status", "transcript_chars", "transcript_path", "video_path", "video_hd_path",
+    "transcript_status", "transcript_chars", "transcript_path", "video_path", "hd_status",
 ]
 
 # Preferred left-to-right order for known metrics; anything else is appended A-Z.

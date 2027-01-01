@@ -21,12 +21,10 @@ def short_side(path: str | Path) -> int:
         cap.release()
 
 
-def download(permalink: str, tmp_dir: str | Path, better_than: int) -> tuple[Path, str] | None:
-    """(file, codec) for the best public copy, or None if it's no sharper than better_than."""
+def _downloader(out: str = "."):
     import yt_dlp
 
-    out = tempfile.mkdtemp(dir=tmp_dir)
-    opts = {
+    return yt_dlp.YoutubeDL({
         "outtmpl": str(Path(out) / "v.%(ext)s"),
         "format": "bv*+ba/b",
         "format_sort": ["res", "br"],
@@ -37,13 +35,26 @@ def download(permalink: str, tmp_dir: str | Path, better_than: int) -> tuple[Pat
         "noprogress": True,
         "retries": 2,
         "logger": _Silent(),
-    }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(permalink, download=False)
-        if min(info.get("width") or 0, info.get("height") or 0) <= better_than:
-            return None
-        ydl.process_ie_result(info, download=True)
-    return next(Path(out).glob("v.*")), info.get("vcodec") or ""
+    })
+
+
+def look(permalink: str) -> dict:
+    """What the public page offers, without downloading it. Raises if it can't be seen."""
+    with _downloader() as ydl:
+        return ydl.extract_info(permalink, download=False)
+
+
+def side(info: dict | None) -> int:
+    """Like short_side(), for the best copy look() found."""
+    return min(info.get("width") or 0, info.get("height") or 0) if info else 0
+
+
+def save(info: dict, dest: Path) -> None:
+    """Download the copy look() found to dest, replacing any file already there."""
+    with tempfile.TemporaryDirectory(dir=dest.parent) as out:
+        with _downloader(out) as ydl:
+            ydl.process_ie_result(info, download=True)
+        _convert(next(Path(out).glob("v.*")), info.get("vcodec") or "", dest)
 
 
 class _Silent:
@@ -54,16 +65,15 @@ class _Silent:
     def error(self, _msg): pass
 
 
-def convert(src: Path, codec: str, dest: Path) -> None:
-    """Save src to dest as an H.264 mp4, then remove src."""
+def _convert(src: Path, codec: str, dest: Path) -> None:
+    """Save src to dest as an H.264 mp4."""
     if codec.startswith("avc"):
         video = ["-c:v", "copy"]
     elif sys.platform == "darwin":
         video = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-maxrate", "10M", "-pix_fmt", "yuv420p"]
     else:
         video = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
-    part = dest.with_suffix(".part.mp4")
+    part = src.with_name("converted.mp4")      # dest only ever gets a finished file
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *video,
                     "-c:a", "copy", "-movflags", "+faststart", str(part)], check=True)
     part.rename(dest)
-    src.unlink()

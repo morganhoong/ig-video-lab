@@ -4,10 +4,10 @@
     python -m ig_analytics auth --oauth             # or do the browser round-trip
     python -m ig_analytics auth                     # show who you're authenticated as
     python -m ig_analytics pull --transcribe        # walk every video, pull metrics + transcripts
-    python -m ig_analytics hd                       # fetch 1080p copies where Instagram has them
     python -m ig_analytics report                   # rebuild report.html from data/out/videos.json
 """
 import argparse
+import shutil
 import sys
 import time
 from collections import Counter
@@ -88,6 +88,36 @@ def _video_ok(path: Path, min_bytes: int = 100_000) -> bool:
     return path.exists() and path.stat().st_size >= min_bytes
 
 
+def _fetch_video(m: dict, vp: Path, try_hd: bool) -> str:
+    """Save the sharpest copy of a video to vp. The public page is checked first, so the
+    API's copy (usually 720p) is only downloaded when there's nothing better.
+    Returns the hd_status: ok / none / failed, or "" if 1080p wasn't tried."""
+    from . import hd
+
+    def standard() -> None:
+        if m.get("media_url") and not _video_ok(vp):
+            try:
+                _download(m["media_url"], vp)
+            except (requests.RequestException, OSError) as e:
+                print(f"  ! video download failed for {m['id']}: {e}")
+
+    if not try_hd:
+        standard()
+        return ""
+    try:
+        info = hd.look(m["permalink"])
+        if hd.side(info) <= 720:
+            standard()
+        if hd.side(info) <= (hd.short_side(vp) if _video_ok(vp) else 0):
+            return "none"
+        hd.save(info, vp)
+        return "ok"
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the API's copy will do for now
+        print(f"  ! no 1080p copy for {m['id']}: {(str(e).splitlines() or [repr(e)])[0][:160]}")
+        standard()
+        return "failed"
+
+
 def cmd_auth(args: argparse.Namespace) -> None:
     if args.token:
         gc, _ = _connect(args.token)           # check it before replacing the stored one
@@ -113,6 +143,8 @@ def cmd_auth(args: argparse.Namespace) -> None:
     )
     _warn_if_no_insights(gc)
 
+
+HD_PAUSE = 2   # seconds between public-page visits, so Instagram is less likely to refuse
 
 _BASE_MEDIA_FIELDS = [
     "id", "caption", "media_type", "media_product_type", "media_url",
@@ -162,6 +194,12 @@ def cmd_pull(args: argparse.Namespace) -> None:
                 f"Transcription API not reachable at {config.TRANSCRIBE_API_BASE}.\n"
                 f"Start it in another terminal:  python run_transcribe_api.py"
             )
+
+    try_hd = not (args.no_download or args.no_hd)
+    if try_hd and not shutil.which("ffmpeg"):
+        print("  (1080p copies skipped: install ffmpeg to enable, e.g. `brew install ffmpeg`)")
+        try_hd = False
+    hd_failures = 0
 
     fields = _media_field_string(gc)
 
@@ -232,17 +270,19 @@ def cmd_pull(args: argparse.Namespace) -> None:
                     print(f"  ! thumb download failed for {m['id']}: {e}")
 
         vp = vids_dir / f"{m['id']}.mp4"
-        if not args.no_download and m.get("media_url"):
-            if not _video_ok(vp):
-                try:
-                    _download(m["media_url"], vp)
-                except (requests.RequestException, OSError) as e:
-                    print(f"  ! video download failed for {m['id']}: {e}")
+        row["hd_status"] = prior.get(m["id"], {}).get("hd_status", "")
+        want_hd = try_hd and bool(m.get("permalink")) and row["hd_status"] not in ("ok", "none")
+        if want_hd or not (args.no_download or _video_ok(vp)):
+            status = _fetch_video(m, vp, want_hd)
+            row["hd_status"] = status or row["hd_status"]
+            if want_hd:
+                hd_failures = hd_failures + 1 if status == "failed" else 0
+                if hd_failures >= 5:       # Instagram is refusing; don't keep knocking
+                    print("  ! no more 1080p tries this run after 5 failures in a row; the next pull will retry")
+                    try_hd = False
+                time.sleep(HD_PAUSE)
         if _video_ok(vp):
             row["video_path"] = str(vp)
-
-        hp = config.DATA_DIR / "videos_hd" / f"{m['id']}.mp4"
-        row["video_hd_path"] = str(hp) if hp.exists() else ""
 
         # First-frame hook text (OCR). Idempotent: carry a prior result forward.
         if do_hooks:
@@ -335,67 +375,6 @@ def cmd_pull(args: argparse.Namespace) -> None:
     print(f"  {out_dir / 'report.html'}")
 
 
-def cmd_hd(args: argparse.Namespace) -> None:
-    import json as _json
-    import shutil
-    import tempfile
-    from concurrent.futures import ThreadPoolExecutor
-
-    from . import hd
-
-    if not shutil.which("ffmpeg"):
-        sys.exit("`igvid hd` needs ffmpeg:  brew install ffmpeg   (or apt install ffmpeg)")
-    out_dir = Path(args.out).resolve() if args.out else config.DATA_DIR / "out"
-    src = out_dir / "videos.json"
-    if not src.exists():
-        sys.exit(f"{src} not found — run `pull` first.")
-    rows = _json.loads(src.read_text(encoding="utf-8"))
-    hd_dir = config.DATA_DIR / "videos_hd"
-    hd_dir.mkdir(parents=True, exist_ok=True)
-
-    todo = [r for r in rows if r.get("permalink") and not (hd_dir / f"{r['id']}.mp4").exists()]
-    if args.limit:
-        todo = todo[:args.limit]
-    saved, same, failed, streak, jobs = 0, 0, [], 0, []
-    with tempfile.TemporaryDirectory(dir=hd_dir) as tmp, ThreadPoolExecutor(2) as pool:
-        for i, r in enumerate(todo, 1):
-            have = hd.short_side(r["video_path"]) if r.get("video_path") else 0
-            label = f"[{i}/{len(todo)}] {(r.get('timestamp') or '')[:10]} {r['permalink']}"
-            try:
-                got = hd.download(r["permalink"], tmp, have)
-                streak = 0
-                if got:
-                    jobs.append((r, pool.submit(hd.convert, *got, hd_dir / f"{r['id']}.mp4")))
-                    print(f"{label}  downloaded (had {have}p)")
-                else:
-                    same += 1
-                    print(f"{label}  nothing sharper than {have}p")
-            except Exception as e:  # noqa: BLE001 - one bad video shouldn't end the run
-                streak += 1
-                failed.append((r, str(e).splitlines()[0][:160]))
-                print(f"{label}  ! {failed[-1][1]}")
-                if streak >= 5:        # Instagram is refusing; don't keep knocking
-                    print("\nStopped after 5 failures in a row. Run `igvid hd` again later to carry on.")
-                    break
-            if i < len(todo):
-                time.sleep(args.delay)
-        for r, job in jobs:
-            try:
-                job.result()
-                saved += 1
-            except Exception as e:  # noqa: BLE001
-                failed.append((r, f"conversion failed: {e}"))
-                print(f"  ! conversion failed for {r['permalink']}: {e}")
-
-    for r in rows:
-        hp = hd_dir / f"{r['id']}.mp4"
-        r["video_hd_path"] = str(hp) if hp.exists() else ""
-    report_mod.write_json(rows, src)
-    report_mod.write_csv(rows, out_dir / "videos.csv")
-    print(f"\n{saved} saved · {same} with nothing sharper · {len(failed)} failed")
-    print(f"{sum(bool(r['video_hd_path']) for r in rows)} of {len(rows)} videos now have a sharper copy in {hd_dir}")
-
-
 def cmd_report(args: argparse.Namespace) -> None:
     import json as _json
 
@@ -423,6 +402,7 @@ def main() -> None:
     pl.add_argument("--limit", type=int, default=0, help="stop after N videos (0 = all)")
     pl.add_argument("--since", help="only videos on/after this ISO date, e.g. 2025-01-01")
     pl.add_argument("--no-download", action="store_true", help="skip downloading the video files")
+    pl.add_argument("--no-hd", action="store_true", help="don't look for 1080p copies on the public pages")
     pl.add_argument("--transcribe", action="store_true", help="send each video to the transcription API")
     pl.add_argument("--retranscribe", action="store_true",
                     help="re-transcribe even videos that already have a transcript from a prior run")
@@ -434,12 +414,6 @@ def main() -> None:
     pl.add_argument("--transcribe-timeout", type=int, default=3600, help="seconds to wait per transcript")
     pl.add_argument("--out", help="output directory (default: data/out)")
     pl.set_defaults(func=cmd_pull)
-
-    h = sub.add_parser("hd", help="fetch sharper (usually 1080p) copies from each video's public page")
-    h.add_argument("--limit", type=int, default=0, help="stop after N videos (0 = all)")
-    h.add_argument("--delay", type=float, default=2, help="seconds to wait between videos (default: 2)")
-    h.add_argument("--out", help="output directory (default: data/out)")
-    h.set_defaults(func=cmd_hd)
 
     r = sub.add_parser("report", help="rebuild report.html/csv from data/out/videos.json")
     r.add_argument("--out", help="output directory (default: data/out)")

@@ -10,7 +10,7 @@ HTML report.
 | **`transcribe_api`** (local HTTP service) | Give it a **TikTok / Instagram / YouTube link** *or* **upload a video file**; it downloads the audio (yt-dlp), runs speech-to-text (faster-whisper), and returns the transcript + timestamped segments + `.srt`. Async job queue. Usable on its own. |
 
 No username/password — it uses OAuth against the documented API. The one exception is the
-optional [`igvid hd`](#sharper-copies-1080p), which reads public Instagram pages. Everything
+search for [1080p copies](#1080p-copies), which reads public Instagram pages (`--no-hd` turns it off). Everything
 runs on your machine; nothing is uploaded anywhere. No API costs.
 
 ---
@@ -41,7 +41,7 @@ Results land in `data/out/` (`report.html`, `videos.csv`, `videos.json`).
 > `pip install -e .` gives you the `igvid` command. If you'd rather not install, every
 > command also works as `python -m ig_analytics …` and `python -m transcribe_api`.
 
-**ffmpeg is not required** — `faster-whisper` (PyAV) and OpenCV both bundle their own.
+**ffmpeg is only needed for [1080p copies](#1080p-copies)** — `faster-whisper` (PyAV) and OpenCV both bundle their own.
 Some yt-dlp URL downloads for the transcription service may still want a system ffmpeg;
 install it (`brew install ffmpeg` / `apt install ffmpeg`) only if a URL download fails.
 
@@ -122,25 +122,25 @@ So a weekly `igvid pull --transcribe` only does the new posts and refreshes metr
 | `--limit 20` | process only the 20 most recent |
 | `--since 2025-01-01` | process only videos on/after that date |
 | `--no-download` | metrics only, don't save video files |
+| `--no-hd` | don't look for 1080p copies |
 | `--no-hooks` | skip hook-frame OCR |
 | `--transcribe` | run transcripts (needs the transcription service running) |
 | `--retranscribe` / `--rehook` | redo even if already done |
 | `--language en` | transcription language hint (default: auto) |
 | `--out DIR` | output directory (default `data/out`) |
 
-### Sharper copies (1080p)
+### 1080p copies
 
-The official API only gives out one version of each video, usually 720p. To fetch the 1080p
-copy from each video's public page where there is one:
+The official API only gives out one version of each video, usually 720p. So `pull` looks at each
+video's public page first and saves the 1080p copy if there is one (as H.264, so it opens
+anywhere). The API's copy is used only when there's nothing sharper.
 
-```bash
-igvid hd
-```
+Each video is checked once. The `hd_status` column says how it went: `ok`, `none` (nothing
+sharper) or `failed` (tried again on the next pull). After five failures in a row it stops
+trying until the next run.
 
-These go in `data/videos_hd/` as H.264; `data/videos/` is left alone. It needs ffmpeg, skips
-videos it already has, and stops if Instagram starts refusing. This uses yt-dlp on public
-pages, not the official API, so it can break or be blocked. Your own exports will always be
-better.
+This needs ffmpeg, and uses yt-dlp on public pages rather than the official API, so it can break
+or be blocked. Turn it off with `--no-hd`. Your own exports will always be better.
 
 Rebuild just the CSV/HTML from an existing `videos.json`:
 
@@ -159,7 +159,6 @@ data/
 │   ├── videos.csv      # one row per video — open in Sheets/Excel
 │   └── videos.json     # same data, structured
 ├── videos/<id>.mp4
-├── videos_hd/<id>.mp4  # from `igvid hd`
 ├── thumbs/<id>.jpg
 ├── frames/<id>.jpg     # the OCR'd opening frame
 └── transcripts/<id>.txt
