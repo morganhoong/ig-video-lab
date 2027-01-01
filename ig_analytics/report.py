@@ -125,7 +125,7 @@ th{cursor:pointer;position:sticky;top:0;background:Canvas;white-space:nowrap}
 th[data-num]{text-align:right}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
 img{width:74px;height:auto;border-radius:6px;display:block}
-.cap{max-width:240px;opacity:.75}
+.cap{min-width:240px;max-width:320px;white-space:pre-wrap;opacity:.75}
 .hook{max-width:230px}
 .hook img{width:110px;margin-bottom:4px}
 .hook span{font-weight:600}
@@ -184,7 +184,7 @@ a{color:inherit}
             f'<td><a href="{link}" target="_blank" rel="noreferrer">{thumb}</a></td>',
             f"<td>{esc((r.get('timestamp') or '')[:10])}</td>",
             f"<td>{esc(r.get('media_product_type'))}</td>",
-            f'<td class="cap">{esc((r.get("caption") or "")[:180])}</td>',
+            f'<td class="cap">{esc(r.get("caption"))}</td>',
             hook_cell,
         ]
         for col in metric_cols:

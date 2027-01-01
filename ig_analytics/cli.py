@@ -53,6 +53,11 @@ def _link_code(permalink: str | None) -> str:
     return (permalink or "").rstrip("/").rsplit("/", 1)[-1]
 
 
+def _clean_caption(caption: str | None) -> str:
+    """The whole caption as posted, line breaks included."""
+    return (caption or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def _download(url: str, dest: Path, attempts: int = 3) -> None:
     """Download to dest, verifying the whole body arrived. Instagram's CDN
     sometimes returns a 200 with a truncated stream; retry those."""
@@ -199,7 +204,7 @@ def cmd_pull(args: argparse.Namespace) -> None:
             "username": m.get("username"),
             "is_shared_to_feed": m.get("is_shared_to_feed"),
             "is_comment_enabled": m.get("is_comment_enabled"),
-            "caption": (m.get("caption") or "").replace("\r", " ").replace("\n", " ").strip(),
+            "caption": _clean_caption(m.get("caption")),
         }
         # attribute every metric the API returned; watch-time keeps an _ms suffix
         _rename = {
