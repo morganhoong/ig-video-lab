@@ -9,7 +9,8 @@ HTML report.
 | **`ig_analytics`** (CLI) | Logs into the **official Instagram Graph API**, walks **every video / reel** on your account, auto-discovers every available insight metric, downloads each video + thumbnail, OCRs the opening frames for hook text, sends each video to the transcription service, and writes `videos.csv` / `videos.json` / `report.html`. |
 | **`transcribe_api`** (local HTTP service) | Give it a **TikTok / Instagram / YouTube link** *or* **upload a video file**; it downloads the audio (yt-dlp), runs speech-to-text (faster-whisper), and returns the transcript + timestamped segments + `.srt`. Async job queue. Usable on its own. |
 
-No scraping, no username/password — it uses OAuth against the documented API. Everything
+No username/password — it uses OAuth against the documented API. The one exception is the
+optional [`igvid hd`](#sharper-copies-1080p), which reads public Instagram pages. Everything
 runs on your machine; nothing is uploaded anywhere. No API costs.
 
 ---
@@ -127,6 +128,20 @@ So a weekly `igvid pull --transcribe` only does the new posts and refreshes metr
 | `--language en` | transcription language hint (default: auto) |
 | `--out DIR` | output directory (default `data/out`) |
 
+### Sharper copies (1080p)
+
+The official API only gives out one version of each video, usually 720p. To fetch the 1080p
+copy from each video's public page where there is one:
+
+```bash
+igvid hd
+```
+
+These go in `data/videos_hd/` as H.264; `data/videos/` is left alone. It needs ffmpeg, skips
+videos it already has, and stops if Instagram starts refusing. This uses yt-dlp on public
+pages, not the official API, so it can break or be blocked. Your own exports will always be
+better.
+
 Rebuild just the CSV/HTML from an existing `videos.json`:
 
 ```bash
@@ -144,6 +159,7 @@ data/
 │   ├── videos.csv      # one row per video — open in Sheets/Excel
 │   └── videos.json     # same data, structured
 ├── videos/<id>.mp4
+├── videos_hd/<id>.mp4  # from `igvid hd`
 ├── thumbs/<id>.jpg
 ├── frames/<id>.jpg     # the OCR'd opening frame
 └── transcripts/<id>.txt
