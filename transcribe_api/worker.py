@@ -37,14 +37,33 @@ def _srt_ts(t: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def transcribe_file(path: str, language: str | None):
-    model = get_model()
-    segments, info = model.transcribe(path, language=language or None, vad_filter=True)
+# Whisper, large-v3-turbo especially, often returns fast speech with no punctuation or capitals.
+# Starting it off with punctuated text brings them back.
+_STYLE_HINT = "Okay, so here's what happened. You know what I mean?"
+
+
+def _unpunctuated(text: str) -> bool:
+    words = len(text.split())
+    return words > 25 and sum(text.count(c) for c in ".?!") < words / 60
+
+
+def _run_model(path: str, language: str | None, hint: str | None = None):
+    segments, info = get_model().transcribe(
+        path, language=language or None, vad_filter=True, initial_prompt=hint
+    )
     segs = [
         {"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()}
         for s in segments
     ]
-    text = " ".join(x["text"] for x in segs).strip()
+    return " ".join(x["text"] for x in segs).strip(), segs, info
+
+
+def transcribe_file(path: str, language: str | None):
+    text, segs, info = _run_model(path, language)
+    if info.language == "en" and _unpunctuated(text):
+        again, segs2, _ = _run_model(path, "en", _STYLE_HINT)
+        if not _unpunctuated(again) and len(again) > 0.8 * len(text):   # and nothing went missing
+            text, segs = again, segs2
     return text, segs, info.language, info.duration
 
 
@@ -86,6 +105,8 @@ def process_job(job: dict) -> None:
         store.update_job(
             db, jid, status="error", error=f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
         )
+    if job["source_type"] == "file":            # our own copy of the upload; no longer needed
+        Path(job["source"]).unlink(missing_ok=True)
 
 
 def worker_loop(stop_event: threading.Event) -> None:
